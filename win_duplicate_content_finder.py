@@ -1,10 +1,14 @@
 """Find byte-identical duplicate files without changing or following links."""
 from __future__ import annotations
-import argparse, hashlib, json, os, sys
+import argparse, hashlib, json, os, stat, sys
 from pathlib import Path
 from typing import Any
 CHUNK=1024*1024
+FILE_ATTRIBUTE_REPARSE_POINT=0x400
 class ScanError(RuntimeError): pass
+
+def _is_reparse_point(info:os.stat_result)->bool:
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info,"st_file_attributes",0)&FILE_ATTRIBUTE_REPARSE_POINT)
 
 def _enumerate(root:Path)->tuple[list[tuple[Path,os.stat_result]],list[dict[str,str]]]:
     files=[]; errors=[]; pending=[root]
@@ -15,9 +19,10 @@ def _enumerate(root:Path)->tuple[list[tuple[Path,os.stat_result]],list[dict[str,
                 for entry in entries:
                     path=Path(entry.path)
                     try:
-                        if entry.is_symlink(): continue
-                        if entry.is_dir(follow_symlinks=False): pending.append(path)
-                        elif entry.is_file(follow_symlinks=False): files.append((path,path.stat(follow_symlinks=False)))
+                        info=entry.stat(follow_symlinks=False)
+                        if _is_reparse_point(info): continue
+                        if stat.S_ISDIR(info.st_mode): pending.append(path)
+                        elif stat.S_ISREG(info.st_mode): files.append((path,path.stat(follow_symlinks=False)))
                     except OSError as exc: errors.append({"path":str(path),"error":str(exc)})
         except OSError as exc: errors.append({"path":str(directory),"error":str(exc)})
     return files,errors
@@ -55,6 +60,7 @@ def _identical(a:Path,stat_a:os.stat_result,b:Path,stat_b:os.stat_result)->bool:
 def find_duplicates(directory:str|os.PathLike[str])->dict[str,Any]:
     root=Path(directory)
     if root.is_symlink() or not root.exists() or not root.is_dir(): raise ValueError("path must be an existing non-symlink directory")
+    if _is_reparse_point(root.lstat()): raise ValueError("path must not be a reparse point")
     root=root.resolve(); files,errors=_enumerate(root)
     by_size:dict[int,list[tuple[Path,os.stat_result]]]={}
     for item in files: by_size.setdefault(item[1].st_size,[]).append(item)

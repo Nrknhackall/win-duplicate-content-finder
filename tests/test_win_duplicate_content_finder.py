@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json,os,sys,tempfile,unittest
+import json,os,subprocess,sys,tempfile,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from win_duplicate_content_finder import find_duplicates
@@ -8,6 +8,11 @@ class DuplicateFinderTests(unittest.TestCase):
  def tearDown(self): self.tmp.cleanup()
  def put(self,name,data):
   p=self.root/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(data); return p
+ def junction(self,link,target):
+  if os.name!="nt": self.skipTest("Windows junctions require Windows")
+  command=f"New-Item -ItemType Junction -Path '{link}' -Target '{target}' -ErrorAction Stop | Out-Null"
+  result=subprocess.run(["powershell.exe","-NoProfile","-Command",command],capture_output=True,text=True)
+  if result.returncode: self.skipTest(f"junction unavailable: {result.stderr or result.stdout}")
  def test_identical_bytes_across_subfolders(self):
   self.put("one.bin",b"same contents"); self.put("sub/two.bin",b"same contents")
   r=find_duplicates(self.root); self.assertEqual(r["duplicate_groups"],1); self.assertEqual(r["duplicate_files"],2); self.assertEqual(r["reclaimable_bytes"],13)
@@ -30,6 +35,27 @@ class DuplicateFinderTests(unittest.TestCase):
    r=find_duplicates(self.root); self.assertEqual(r["files_scanned"],1); self.assertEqual(r["duplicate_groups"],0)
   finally:
    (outside/"secret.bin").unlink(); outside.rmdir()
+ def test_directory_junction_is_not_traversed(self):
+  self.put("local.bin",b"local")
+  outside=self.root.parent/(self.root.name+"-junction-target"); outside.mkdir()
+  (outside/"outside-secret.bin").write_bytes(b"external synthetic")
+  link=self.root/"junction"
+  self.junction(link,outside)
+  try:
+   result=find_duplicates(self.root)
+   self.assertEqual(result["files_scanned"],1)
+   self.assertNotIn(str(outside/"outside-secret.bin"),str(result))
+  finally:
+   link.rmdir(); (outside/"outside-secret.bin").unlink(); outside.rmdir()
+ def test_junction_root_is_rejected(self):
+  outside=self.root.parent/(self.root.name+"-junction-root"); outside.mkdir()
+  link=self.root.parent/(self.root.name+"-junction-link")
+  self.junction(link,outside)
+  try:
+   with self.assertRaisesRegex(ValueError,"reparse point"):
+    find_duplicates(link)
+  finally:
+   link.rmdir(); outside.rmdir()
  def test_hardlinks_do_not_claim_reclaimable_storage(self):
   p=self.put("original.bin",b"hardlinked"); os.link(p,self.root/"alias.bin")
   r=find_duplicates(self.root); self.assertEqual(r["duplicate_groups"],1); self.assertEqual(r["reclaimable_bytes"],0)

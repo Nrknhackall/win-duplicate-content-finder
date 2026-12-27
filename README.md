@@ -1,6 +1,6 @@
 # win-duplicate-content-finder
 
-Find files with identical contents under a directory. Same-size candidates are hashed with SHA-256, then byte-compared before a duplicate group is reported. Symlinks are skipped and never followed. Nothing is deleted, renamed, or changed.
+Find files with identical contents under a directory. Same-size candidates are hashed with SHA-256, then byte-compared before a duplicate group is reported. Symlinks and Windows reparse points such as directory junctions are skipped and never followed; a reparse point cannot be used as the scan root. Nothing is deleted, renamed, or changed.
 
 ```powershell
 py .\win_duplicate_content_finder.py C:\data\downloads
